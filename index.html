@@ -51,9 +51,31 @@ input{flex:1;min-width:0;border:1px solid var(--bd);border-radius:12px;padding:1
 .sc .n{font-size:64px;font-weight:800;line-height:1;color:var(--k)}
 .sc .w{font-size:14px;color:var(--mu);margin:6px 0 10px}
 .log{margin-top:18px}.log li{font-size:14px;margin-bottom:4px}
-.compact .hint,.compact .log,.compact .meta,.compact .w,.compact .qr{display:none}
-.compact .cards{grid-template-columns:repeat(3,1fr);gap:8px}
-.compact .sc{padding:10px}.compact .n{font-size:34px}.compact h2{font-size:15px}
+[hidden]{display:none!important}
+.away{margin-top:14px}
+/* Corner mode: floating mini window */
+.float{position:fixed;left:0;top:0;z-index:1000;width:min(308px,calc(100vw - 24px));padding:8px;background:var(--sf);color:var(--tx);border:1px solid var(--bd);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.12)}
+.float:focus{outline:none}
+.float.snap{transition:left .2s ease,top .2s ease}
+.float.drag{box-shadow:0 16px 40px rgba(0,0,0,.3),0 2px 8px rgba(0,0,0,.15)}
+.fbar{display:flex;align-items:center;gap:6px;padding:0 0 8px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.float.drag .fbar{cursor:grabbing}
+.grip{flex:none;width:10px;height:16px;opacity:.7;background:radial-gradient(circle,var(--mu) 1.2px,transparent 1.7px) 0 0/5px 5px}
+.fstat{flex:1;min-width:0;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.float button{min-height:0}
+.fb{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;min-height:30px;border-radius:8px;font-size:13px;background:transparent;white-space:nowrap}
+.fb svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.float .cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0}
+.float .sc{padding:8px;border-radius:12px;border-left-width:5px}
+.float .sc h2{font-size:12px;line-height:1.2;margin:0}
+.float .sc .hint{display:none}
+.float .sc .n{font-size:30px}
+.float .sc .w{font-size:11px;margin:2px 0 6px}
+.float .sc button{width:100%;min-height:32px;padding:4px;font-size:12px;line-height:1.2;border-radius:10px}
+.float.pip{position:static;width:auto;min-height:100vh;padding:10px;border:0;border-radius:0;box-shadow:none}
+.float.pip .fbar{cursor:default;touch-action:auto}
+.float.pip .grip,.float.pip .fmove,.float.pip .fpop{display:none}
+@media (prefers-reduced-motion:reduce){.float.snap{transition:none}}
 .phone{max-width:380px;margin:0 auto;border:2px solid var(--bd);border-radius:28px;padding:18px;background:var(--sf)}
 .demo{display:grid;gap:22px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start;margin-top:14px}
 .lab{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--mu);margin-bottom:8px;font-weight:700}
@@ -156,6 +178,92 @@ function studentView(host,net){
  return()=>{u1&&u1();u2&&u2()};
 }
 
+/* ---------- corner mode: floating mini window ---------- */
+function makeCorner({cards,wrap,repaint,onChange}){
+ const KEY="shs-corner",M=16,ORDER=["br","bl","tl","tr"];
+ const canPip=!!(window.documentPictureInPicture&&documentPictureInPicture.requestWindow);
+ let panel=null,statEl=null,statText="",pip=null,pipIv=0,ro=null,snapT=0,active=false,pos={c:"br",x:0,y:0};
+ const IC={
+  expand:'<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+  pop:'<path d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>',
+  move:'<path d="M21 12a9 9 0 1 1-3-6.7M21 3v6h-6"/>'};
+ const fb=(cls,icon,label,text)=>{const b=el("button","fb "+cls);b.type="button";b.title=label;b.setAttribute("aria-label",label);
+  b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+IC[icon]+"</svg>";if(text)b.append(text);return b};
+ const view=()=>{const d=document.documentElement;return{W:d.clientWidth,H:d.clientHeight}};
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ const cornerXY=(c,w,h)=>{const v=view();return{x:c[1]==="r"?v.W-w-M:M,y:c[0]==="b"?v.H-h-M:M}};
+ function nearest(){const w=panel.offsetWidth,h=panel.offsetHeight;let c="br",d=Infinity;
+  ORDER.forEach(k=>{const t=cornerXY(k,w,h),x=Math.hypot(t.x-pos.x,t.y-pos.y);if(x<d){d=x;c=k}});return{c,d}}
+ function place(animate){
+  if(!panel||!active||pip)return;
+  const w=panel.offsetWidth,h=panel.offsetHeight,v=view();
+  if(pos.c){const t=cornerXY(pos.c,w,h);pos.x=t.x;pos.y=t.y}
+  pos.x=clamp(pos.x,0,Math.max(0,v.W-w));pos.y=clamp(pos.y,0,Math.max(0,v.H-h));
+  if(animate){panel.classList.add("snap");clearTimeout(snapT);snapT=setTimeout(()=>panel&&panel.classList.remove("snap"),260)}
+  panel.style.left=pos.x+"px";panel.style.top=pos.y+"px";
+ }
+ function save(){try{localStorage.setItem(KEY,JSON.stringify({c:pos.c,x:pos.x,y:pos.y}))}catch(e){}}
+ function load(){try{const o=JSON.parse(localStorage.getItem(KEY)||"null");
+  if(o&&(ORDER.includes(o.c)||(typeof o.x==="number"&&typeof o.y==="number")))pos={c:ORDER.includes(o.c)?o.c:null,x:+o.x||0,y:+o.y||0}}catch(e){}}
+ function observe(){if(window.ResizeObserver&&!ro){ro=new ResizeObserver(()=>place(false));ro.observe(panel)}}
+ function unobserve(){if(ro){ro.disconnect();ro=null}}
+ const onResize=()=>place(false);
+ function cycle(){const cur=pos.c||nearest().c;pos.c=ORDER[(ORDER.indexOf(cur)+1)%ORDER.length];place(true);save()}
+
+ function build(){
+  panel=el("div","float");panel.tabIndex=-1;panel.setAttribute("role","region");panel.setAttribute("aria-label","Help signals, corner mode");
+  const bar=el("div","fbar"),grip=el("span","grip");grip.setAttribute("aria-hidden","true");
+  statEl=el("span","fstat",statText);
+  const mv=fb("fmove","move","Move to next corner"),pp=fb("fpop","pop","Pop out above other windows"),ex=fb("fexp","expand","Expand to full view","Expand");
+  mv.onclick=cycle;pp.onclick=popOut;ex.onclick=()=>close(true);pp.hidden=!canPip;
+  bar.append(grip,statEl,mv,pp,ex);panel.append(bar);
+  let d=null;
+  bar.addEventListener("pointerdown",e=>{
+   if(pip||e.button!==0||e.target.closest("button"))return;
+   const r=panel.getBoundingClientRect();d={dx:e.clientX-r.left,dy:e.clientY-r.top};
+   pos.c=null;panel.classList.remove("snap");panel.classList.add("drag");
+   try{bar.setPointerCapture(e.pointerId)}catch(_){}
+   e.preventDefault()});
+  bar.addEventListener("pointermove",e=>{if(!d)return;pos.x=e.clientX-d.dx;pos.y=e.clientY-d.dy;place(false)});
+  const end=()=>{if(!d)return;d=null;panel.classList.remove("drag");const n=nearest();pos.c=n.d<=120?n.c:null;place(true);save()};
+  bar.addEventListener("pointerup",end);bar.addEventListener("pointercancel",end);
+ }
+ function open(){
+  if(active)return;active=true;load();
+  if(!panel)build();
+  panel.append(cards);document.body.append(panel);
+  place(false);observe();window.addEventListener("resize",onResize);
+  onChange("float",false);repaint();
+  panel.focus({preventScroll:true});
+ }
+ function close(byUser){
+  if(!active)return;active=false;
+  unobserve();window.removeEventListener("resize",onResize);
+  const w=pip;pip=null;wrap.append(cards);
+  if(panel){panel.classList.remove("pip","drag","snap");panel.remove()}
+  if(w){try{w.clearInterval(pipIv)}catch(_){}try{w.close()}catch(_){}}
+  onChange("full",!!byUser);repaint();
+ }
+ /* Optional: a real always-on-top window (Chrome/Edge 116+), so it also floats above slides and other apps */
+ async function popOut(){
+  if(!canPip||pip||!active)return;
+  try{
+   const w=await documentPictureInPicture.requestWindow({width:340,height:236});
+   if(!active){w.close();return}
+   document.querySelectorAll("style").forEach(st=>w.document.head.append(st.cloneNode(true)));
+   w.document.title="Help signals";
+   pip=w;unobserve();panel.classList.add("pip");w.document.body.append(panel);
+   pipIv=w.setInterval(repaint,1000);
+   w.addEventListener("pagehide",()=>{ /* user closed the pop-out: dock it back into the page corner */
+    if(pip!==w||!active)return;pip=null;
+    panel.classList.remove("pip");document.body.append(panel);
+    place(false);observe();onChange("float",false);repaint()});
+   onChange("pip",false);repaint();
+  }catch(e){/* dismissed or unavailable: stay as the in-page floating window */}
+ }
+ return{open,close,destroy(){close(false)},stat(t){statText=t;if(statEl)statEl.textContent=t}};
+}
+
 /* ---------- lecturer view ---------- */
 function lecturerView(host,net,code,link){
  host.replaceChildren();
@@ -167,8 +275,8 @@ function lecturerView(host,net,code,link){
  if(link){left.append(el("p","note",link));
   const q=el("div","qr");q.style.cssText="background:#fff;padding:10px;border-radius:12px;line-height:0";
   try{new QRCode(q,{text:link,width:132,height:132,correctLevel:QRCode.CorrectLevel.M});right.append(q)}catch(e){}}
- const cb=el("button","ghost","Corner mode");cb.type="button";cb.setAttribute("aria-pressed","false");
- cb.onclick=()=>{const c=host.classList.toggle("compact");cb.setAttribute("aria-pressed",String(c));cb.textContent=c?"Full view":"Corner mode"};
+ const cb=el("button","ghost","Corner mode");cb.type="button";
+ cb.onclick=()=>corner.open();
  right.append(cb);head.append(left,right);
  const cards=el("div","cards"),els={};
  SIGS.forEach(s=>{const c=el("div","sc "+s.k),n=el("div","n","0"),w=el("div","w","No signals"),f=el("button","ghost","Mark as fixed");
@@ -181,16 +289,26 @@ function lecturerView(host,net,code,link){
  function renderLog(){ul.replaceChildren();
   if(!log.length)ul.append(el("li","mu","Nothing yet. Mark a signal as fixed after you adjust."));
   log.forEach(l=>ul.append(el("li",null,l.t+" · "+l.n+" student"+(l.n===1?"":"s")+" · fixed after "+l.secs+" s "+(l.secs<=5?"✓":"(slower than 5 s)"))))}
- renderLog();host.append(head,cards,logBox);
+ renderLog();
+ const cardsWrap=el("div");cardsWrap.append(cards);
+ const away=el("div","card away"),awayTxt=el("p","mu"),back=el("button","pri","Expand to full view");back.type="button";
+ away.hidden=true;away.append(el("h2",null,"Corner mode is on"),awayTxt,back);
+ host.append(head,cardsWrap,logBox,away);
+ const corner=makeCorner({cards,wrap:cardsWrap,repaint:()=>paint(),onChange:(m,byUser)=>{
+  const on=m!=="full";head.hidden=on;logBox.hidden=on;away.hidden=!on;
+  awayTxt.textContent=(code?"Session "+code.toUpperCase()+". ":"")+(m==="pip"?"The dashboard is in the pop-out window.":"The dashboard is floating in the corner of this window.");
+  if(m==="full"&&byUser)cb.focus()}});
+ back.onclick=()=>corner.close(true);
  function paint(){SIGS.forEach(s=>{const e=els[s.k],n=counts[s.k]||0;e.n.textContent=n;e.f.disabled=!n;
   e.c.classList.toggle("on",n>0);e.c.classList.toggle("hot",n>=3);
   e.w.textContent=n&&first[s.k]?"Waiting "+Math.round((Date.now()-first[s.k])/1000)+" s":"No signals"})}
  const u1=net.sub(snap=>{const t=snap.students.length;
   tot.textContent=snap.error?"Cannot reach the session: "+snap.error:!snap.online?"Offline. Reconnecting…":t+" student"+(t===1?"":"s")+" connected";
+  corner.stat(snap.error?"No connection":!snap.online?"Offline":t+" student"+(t===1?"":"s"));
   SIGS.forEach(s=>{const n=snap.students.filter(a=>a.includes(s.k)).length;counts[s.k]=n;
    if(n&&!first[s.k])first[s.k]=Date.now();if(!n)delete first[s.k]});paint()});
  const iv=setInterval(paint,1000);
- return()=>{u1&&u1();clearInterval(iv)};
+ return()=>{u1&&u1();clearInterval(iv);corner.destroy()};
 }
 
 /* ---------- screens ---------- */
